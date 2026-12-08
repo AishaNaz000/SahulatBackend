@@ -1,0 +1,18 @@
+import {Router} from 'express'; import bcrypt from 'bcryptjs'; import jwt from 'jsonwebtoken';
+import User from '../models/User.js'; import {protect,allow} from '../middleware/auth.js'; import {asyncHandler} from '../utils.js';
+const r=Router();
+const tokenFor=u=>jwt.sign({id:u._id,role:u.role},process.env.JWT_SECRET,{expiresIn:process.env.JWT_EXPIRES_IN||'7d'});
+const safe=u=>({id:u._id,name:u.name,email:u.email,role:u.role,providerStatus:u.providerStatus,walletBalance:u.walletBalance,city:u.city});
+r.post('/register',asyncHandler(async(req,res)=>{const {name,email,password,phone,role='Customer',inviteCode}=req.body;
+ if(!name||!email||!password||password.length<8) return res.status(400).json({message:'Name, email and password (8+ characters) are required'});
+ if(!['Customer','Provider','Admin'].includes(role)) return res.status(400).json({message:'Invalid role'});
+ if(role==='Admin'&&inviteCode!==process.env.ADMIN_INVITE_CODE) return res.status(403).json({message:'Invalid admin invite code'});
+ if(await User.findOne({email})) return res.status(409).json({message:'Email already registered'});
+ const user=await User.create({name,email,password:await bcrypt.hash(password,12),phone,role,providerStatus:role==='Provider'?'Pending':'NotApplied'});
+ res.status(201).json({token:tokenFor(user),user:safe(user)});}));
+r.post('/login',asyncHandler(async(req,res)=>{const u=await User.findOne({email:req.body.email}).select('+password'); if(!u||!await bcrypt.compare(req.body.password||'',u.password)) return res.status(401).json({message:'Email or password is incorrect'}); res.json({token:tokenFor(u),user:safe(u)});}));
+r.get('/me',protect,(req,res)=>res.json({user:safe(req.user)}));
+r.post('/provider/apply',protect,asyncHandler(async(req,res)=>{if(req.user.role!=='Provider') return res.status(403).json({message:'Create a provider account first'}); req.user.providerStatus='Pending'; req.user.documents=req.body.documents||[]; await req.user.save(); res.json({message:'Application submitted',user:safe(req.user)});}));
+r.get('/providers',protect,allow('Admin'),asyncHandler(async(req,res)=>res.json(await User.find({role:'Provider'}).select('-password'))));
+r.patch('/providers/:id/review',protect,allow('Admin'),asyncHandler(async(req,res)=>{const status=req.body.status;if(!['Verified','Rejected'].includes(status)) return res.status(400).json({message:'Status must be Verified or Rejected'}); const u=await User.findOneAndUpdate({_id:req.params.id,role:'Provider'},{providerStatus:status},{new:true}); if(!u)return res.status(404).json({message:'Provider not found'});res.json(u);}));
+export default r;

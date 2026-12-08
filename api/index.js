@@ -1,20 +1,24 @@
-let app = null;
-let loadError = null;
+import mongoose from 'mongoose';
+import app from '../src/app.js';
 
-try {
-  app = (await import('../src/app.js')).default;
-} catch (e) {
-  loadError = e;
-  console.error('LOAD ERROR:', e);
+let connecting = null;
+
+function connectDB() {
+  if (mongoose.connection.readyState === 1) return Promise.resolve();
+  if (!connecting) {
+    connecting = mongoose.connect(process.env.MONGO_URI).catch((err) => {
+      connecting = null;
+      throw err;
+    });
+  }
+  return connecting;
 }
 
 export default async function handler(req, res) {
-  if (loadError) {
-    return res.status(500).json({
-      ok: false,
-      loadError: loadError.message,
-      stack: (loadError.stack || '').split('\n').slice(0, 5),
-    });
+  try {
+    await connectDB();
+  } catch (e) {
+    console.error('MONGO CONNECT ERROR:', e.message);
   }
   return app(req, res);
 }
